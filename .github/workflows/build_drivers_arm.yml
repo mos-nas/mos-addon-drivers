@@ -36,13 +36,22 @@ jobs:
         fetch-depth: 1
 
     - name: Install dependencies
-      run: apt-get update && apt-get -y install build-essential flex bison libncurses-dev libssl-dev libelf-dev bc dwarves kmod squashfs-tools rsync git cpio xz-utils liburcu-dev libsodium-dev liblz4-dev libkeyutils-dev libunwind-dev libaio-dev cargo bindgen
+      run: apt-get update && apt-get -y install build-essential flex bison libncurses-dev libssl-dev libelf-dev bc dwarves kmod squashfs-tools rsync git cpio xz-utils liburcu-dev libsodium-dev liblz4-dev libkeyutils-dev libunwind-dev libaio-dev pkg-config libblkid-dev libzstd-dev zlib1g-dev libclang-dev
+
+    - name: Install Rust toolchain
+      run: |
+        curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.89.0 --profile minimal --component rust-src
+        $HOME/.cargo/bin/cargo install bindgen-cli --locked --version 0.72.1
 
     - name: Compile Drivers
       env:
         GH_ACTOR: ${{ github.actor }}
         MOS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
+        # Rust toolchain for bcachefs
+        export PATH=$HOME/.cargo/bin:$PATH
+        export RUSTUP_TOOLCHAIN=1.89.0
+
         # Set Variables and create directories
         export WORK_DIR=${{ github.workspace }}
         export BUILD_DIR=${WORK_DIR}/build
