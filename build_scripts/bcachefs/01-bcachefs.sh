@@ -10,43 +10,46 @@ DRIVER_OUTPUT_DIR=$WORK_DIR/$KERNEL_V
 mkdir $DRIVER_BUILD_DIR
 cd $DRIVER_BUILD_DIR
 
-# Clone bcachefs from Github, checkout and get commit date
-git clone --depth=1 --filter=tree:0 --sparse https://github.com/koverstreet/bcachefs $DRIVER_NAME
-cd $DRIVER_BUILD_DIR/$DRIVER_NAME
-git sparse-checkout set fs/bcachefs
-DRIVER_V_PKG="$(git log -1 --format="%cs" | sed 's/-//g')"
+# Get latest bcachefs-tools version:
+if [ ! -z "$1" ] ; then
+  DRIVER_V_PKG="${1#v}"
+else
+  DRIVER_V_PKG="$(curl -u ${GH_ACTOR}:${MOS_TOKEN} -s "https://api.github.com/repos/koverstreet/bcachefs-tools/tags?per_page=100" | jq -r '.[].name' | grep -E '^v[0-9.]+$' | sort -V | tail -1 | cut -d 'v' -f2)"
+fi
 
-# Build driver
-cd $DRIVER_BUILD_DIR/$DRIVER_NAME
-make -C $KERNEL_DIR M=$PWD/fs/bcachefs CONFIG_BCACHEFS_FS=m modules modules -j$(nproc -all)
+if [ -z "$DRIVER_V_PKG" ] ; then
+  echo "ERROR: Could not determine latest bcachefs-tools version"
+  discord_push_notification "$DRIVER_NAME" "Failed to determine latest version" "1"
+  exit 1
+fi
+
+# Download source and create directory
+wget -q -O $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}.tar.gz https://github.com/koverstreet/bcachefs-tools/archive/refs/tags/v${DRIVER_V_PKG}.tar.gz
+mkdir -p $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}
+tar -C $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG} --strip-components=1 -xf $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}.tar.gz
+cd $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}
+
+# Build driver (kernel module from fs/, built as external module like DKMS does)
+make -C $KERNEL_DIR M=$PWD/fs BCACHEFS_VERSION=$DRIVER_V_PKG modules -j$(nproc --all)
 
 # Create directory, move modules to package directory and compress modules
 mkdir -p $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs
-cp $DRIVER_BUILD_DIR/$DRIVER_NAME/fs/bcachefs/bcachefs.ko $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs/
+cp $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}/fs/bcachefs.ko $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs/
 while read -r module
 do
   xz --check=crc32 --lzma2 $module
 done < <(find $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel -name "*.ko")
 
-# Add bcachefs-tools License
-mkdir -p $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME
-cat $DRIVER_BUILD_DIR/$DRIVER_NAME/COPYING* >> $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME/LICENSE
-
-# Clone bcachefs-tools from Github
-cd $DRIVER_BUILD_DIR
-git clone https://github.com/koverstreet/bcachefs-tools $DRIVER_NAME-tools
-
 # Build binaries
-cd $DRIVER_BUILD_DIR/$DRIVER_NAME-tools
 make PREFIX=/usr ROOT_SBINDIR=/sbin PKGCONFIG_UDEVDIR=/usr/lib/udev -j$(nproc --all)
 
-# Create directory, move modules to package directory and compress modules
-make install DESTDIR=$DRIVER_PACKAGE_DIR PREFIX=/usr ROOT_SBINDIR=/sbin PKGCONFIG_UDEVDIR=/usr/lib/udev -j$(nproc --all)
-rm -rf $DRIVER_PACKAGE_DIR/usr/src
+# Move binaries to package directory
+make install DESTDIR=$DRIVER_PACKAGE_DIR PREFIX=/usr ROOT_SBINDIR=/sbin PKGCONFIG_UDEVDIR=/usr/lib/udev
+rm -rf $DRIVER_PACKAGE_DIR/usr/src $DRIVER_PACKAGE_DIR/usr/share/doc
 
-# Add bcachefs-tools License
-mkdir -p $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME-tools
-cat $DRIVER_BUILD_DIR/$DRIVER_NAME-tools/COPYING* >> $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME-tools/LICENSE
+# Add bcachefs License
+mkdir -p $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME
+cp $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}/COPYING >> $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME/LICENSE
 
 # Create Debian control file
 mkdir $DRIVER_PACKAGE_DIR/DEBIAN
