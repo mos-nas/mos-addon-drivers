@@ -10,11 +10,11 @@ DRIVER_OUTPUT_DIR=$WORK_DIR/$KERNEL_V
 mkdir $DRIVER_BUILD_DIR
 cd $DRIVER_BUILD_DIR
 
-# Get latest bcachefs-tools version:
+# Get latest bcachefs-tools version
 if [ ! -z "$1" ] ; then
   DRIVER_V_PKG="${1#v}"
 else
-  DRIVER_V_PKG="$(curl -u ${GH_ACTOR}:${MOS_TOKEN} -s "https://api.github.com/repos/koverstreet/bcachefs-tools/tags?per_page=100" | jq -r '.[].name' | grep -E '^v[0-9.]+$' | sort -V | tail -1 | cut -d 'v' -f2)"
+  DRIVER_V_PKG="$(curl -s "https://api.github.com/repos/koverstreet/bcachefs-tools/tags?per_page=100" | jq -r '.[].name' | grep -E '^v[0-9.]+$' | sort -V | tail -1 | cut -d 'v' -f2)"
 fi
 
 if [ -z "$DRIVER_V_PKG" ] ; then
@@ -29,12 +29,14 @@ mkdir -p $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}
 tar -C $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG} --strip-components=1 -xf $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}.tar.gz
 cd $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}
 
-# Build driver (kernel module from fs/, built as external module like DKMS does)
-make -C $KERNEL_DIR M=$PWD/fs BCACHEFS_VERSION=$DRIVER_V_PKG modules -j$(nproc --all)
+# Build driver
+DRIVER_DKMS_DIR=$DRIVER_BUILD_DIR/dkms/usr/src/bcachefs-$DRIVER_V_PKG
+make install_dkms DESTDIR=$DRIVER_BUILD_DIR/dkms BCACHEFS_VERSION=$DRIVER_V_PKG
+make -C $KERNEL_DIR M=$DRIVER_DKMS_DIR 'bch-rust-gc-flags=-Zfunction-sections=y -Copt-level=2' modules -j$(nproc --all)
 
 # Create directory, move modules to package directory and compress modules
 mkdir -p $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs
-cp $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}/fs/bcachefs.ko $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs/
+cp $DRIVER_DKMS_DIR/src/fs/bcachefs/bcachefs.ko $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs/
 while read -r module
 do
   xz --check=crc32 --lzma2 $module
@@ -49,7 +51,7 @@ rm -rf $DRIVER_PACKAGE_DIR/usr/src $DRIVER_PACKAGE_DIR/usr/share/doc
 
 # Add bcachefs License
 mkdir -p $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME
-cp $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}/COPYING >> $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME/LICENSE
+cp $DRIVER_BUILD_DIR/bcachefs-tools-${DRIVER_V_PKG}/COPYING $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME/LICENSE
 
 # Create Debian control file
 mkdir $DRIVER_PACKAGE_DIR/DEBIAN
