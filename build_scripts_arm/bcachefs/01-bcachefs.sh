@@ -39,15 +39,22 @@ mkdir -p $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs
 cp $DRIVER_DKMS_DIR/src/fs/bcachefs/bcachefs.ko $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel/fs/bcachefs/
 while read -r module
 do
+  strip --strip-debug $module
   xz --check=crc32 --lzma2 $module
 done < <(find $DRIVER_PACKAGE_DIR/lib/modules/${KERNEL_V}-mos/kernel -name "*.ko")
 
 # Build binaries
-make PREFIX=/usr ROOT_SBINDIR=/sbin PKGCONFIG_UDEVDIR=/usr/lib/udev -j$(nproc --all)
+CARGO_PROFILE_RELEASE_DEBUG=0 make PREFIX=/usr ROOT_SBINDIR=/sbin PKGCONFIG_UDEVDIR=/usr/lib/udev -j$(nproc --all)
 
 # Move binaries to package directory
 make install DESTDIR=$DRIVER_PACKAGE_DIR PREFIX=/usr ROOT_SBINDIR=/sbin PKGCONFIG_UDEVDIR=/usr/lib/udev
-rm -rf $DRIVER_PACKAGE_DIR/usr/src $DRIVER_PACKAGE_DIR/usr/share/doc
+
+# Strip the debug info, drop dev files and the man page
+strip $DRIVER_PACKAGE_DIR/sbin/$DRIVER_NAME
+rm -rf $DRIVER_PACKAGE_DIR/usr/src $DRIVER_PACKAGE_DIR/usr/include $DRIVER_PACKAGE_DIR/usr/lib/systemd \
+  $DRIVER_PACKAGE_DIR/usr/share/doc $DRIVER_PACKAGE_DIR/usr/share/man
+find $DRIVER_PACKAGE_DIR -type f \( -name "*.h" -o -name "*.o" -o -name "*.a" -o -name "*.la" -o -name "*.pc" \) -delete
+find $DRIVER_PACKAGE_DIR -type d -empty -delete
 
 # Add bcachefs License
 mkdir -p $DRIVER_PACKAGE_DIR/usr/share/doc/$DRIVER_NAME
@@ -68,7 +75,7 @@ cd $DRIVER_BUILD_DIR
 dpkg-deb --build package $DRIVER_OUTPUT_DIR/${DRIVER_NAME}_${DRIVER_V_PKG}-1+mos_arm64.deb
 
 # Check filesize
-MIN_SIZE=19000000
+MIN_SIZE=5000000
 PACKAGE_SIZE=$(stat -c%s $DRIVER_OUTPUT_DIR/${DRIVER_NAME}_${DRIVER_V_PKG}-1+mos_arm64.deb)
 if [ "$PACKAGE_SIZE" -lt "$MIN_SIZE" ] ; then
   echo "ERROR: Package filesize to low, deleting package: ${DRIVER_NAME}_${DRIVER_V_PKG}-1+mos_arm64.deb"
